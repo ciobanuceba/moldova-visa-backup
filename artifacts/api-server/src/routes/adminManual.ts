@@ -45,12 +45,10 @@ router.get("/admin/manual/old-job-offers/:id", async (req, res): Promise<void> =
   }
 });
 
-// Create a PDF from a saved historical record, email it only to the admin, and return it for download.
+// Create a PDF directly from the latest saved historical record and return it for download.
 router.post("/admin/manual/old-job-offers/:id/download", async (req, res): Promise<void> => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: "Invalid old Job Offer record ID" }); return; }
-  const adminEmail = process.env.ADMIN_EMAIL || process.env.EMAIL_FROM;
-  if (!adminEmail) { res.status(503).json({ error: "Admin email is not configured. Please contact the administrator." }); return; }
   try {
     const { rows } = await pool.query(
       "SELECT reference_number, applicant_name, job_title, location, salary, employer_name, start_date, admin_notes FROM old_job_offers WHERE id = $1",
@@ -69,18 +67,13 @@ router.post("/admin/manual/old-job-offers/:id/download", async (req, res): Promi
       referenceNumber: record.reference_number,
       applicationDate: new Date().toISOString(),
     });
-    await sendEmail({
-      to: adminEmail,
-      subject: `Historical Job Offer PDF — ${record.applicant_name} — ${record.reference_number}`,
-      html: `<div style="font-family:Arial,sans-serif"><h2>Historical Job Offer PDF Ready</h2><p><strong>Applicant:</strong> ${record.applicant_name}</p><p><strong>Old Reference:</strong> ${record.reference_number}</p><p><strong>Position:</strong> ${record.job_title}</p><p>The Job Offer PDF is attached. Please review it and forward it to the applicant when appropriate.</p></div>`,
-      attachments: [{ filename: `Job_Offer_${record.reference_number}.pdf`, content: pdf, contentType: "application/pdf" }],
-    });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="Job_Offer_${record.reference_number}.pdf"`);
+    res.setHeader("Cache-Control", "no-store");
     res.send(pdf);
   } catch (err) {
-    console.error("Historical Job Offer PDF/email failed", err);
-    res.status(500).json({ error: "Could not create and email the Job Offer PDF to Admin" });
+    console.error("Historical Job Offer PDF generation failed", err);
+    res.status(500).json({ error: "Could not generate the Old Job Offer PDF" });
   }
 });
 
