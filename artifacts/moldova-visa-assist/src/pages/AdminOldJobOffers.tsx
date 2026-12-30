@@ -77,7 +77,7 @@ export default function AdminOldJobOffers() {
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || "Could not create/email Job Offer PDF");
+        throw new Error(data.error || "Could not create Job Offer PDF");
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -85,8 +85,8 @@ export default function AdminOldJobOffers() {
       anchor.href = url;
       anchor.download = `Job_Offer_${record.reference_number}.pdf`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
-      URL.revokeObjectURL(url);
-      setMessage(`Job Offer PDF created, downloaded, and sent to Admin email for ${record.applicant_name}. Admin can forward it to the applicant.`);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(`Job Offer PDF downloaded for ${record.applicant_name}.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Job Offer PDF email failed");
     } finally { setDownloadingId(null); }
@@ -153,7 +153,7 @@ export default function AdminOldJobOffers() {
               <thead><tr className="border-b text-left"><th className="p-3">Reference Number</th><th className="p-3">Applicant</th><th className="p-3">Position</th><th className="p-3">Location</th><th className="p-3">Salary</th><th className="p-3">Employer</th><th className="p-3">Action</th></tr></thead>
               <tbody>
                 {loading ? <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">Loading records…</td></tr> :
-                  records.length ? records.map(record => <tr key={record.id} className="border-b last:border-0"><td className="p-3 font-mono text-xs">{record.reference_number}</td><td className="p-3">{record.applicant_name}</td><td className="p-3">{record.job_title}</td><td className="p-3">{record.location}</td><td className="p-3">{record.salary}</td><td className="p-3">{[record.employer_name, record.employer_country].filter(Boolean).join(", ") || "—"}</td><td className="p-3"><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => startEdit(record)}>Edit</Button><Button size="sm" disabled={downloadingId !== null} onClick={() => void downloadOldOffer(record)}>{downloadingId === record.id ? "Creating & Emailing…" : "Download"}</Button><Button asChild size="sm" variant="outline"><Link href={`/admin/manual?oldOfferId=${record.id}`}>Use in Manual Job Offer</Link></Button></div></td></tr>) :
+                  records.length ? records.map(record => <tr key={record.id} className="border-b last:border-0"><td className="p-3 font-mono text-xs">{record.reference_number}</td><td className="p-3">{record.applicant_name}</td><td className="p-3">{record.job_title}</td><td className="p-3">{record.location}</td><td className="p-3">{record.salary}</td><td className="p-3">{[record.employer_name, record.employer_country].filter(Boolean).join(", ") || "—"}</td><td className="p-3"><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => startEdit(record)}>Edit</Button><Button size="sm" disabled={downloadingId !== null} onClick={() => void downloadOldOffer(record)}>{downloadingId === record.id ? "Creating PDF…" : "Download"}</Button><Button asChild size="sm" variant="outline"><Link href={`/admin/manual?oldOfferId=${record.id}`}>Use in Manual Job Offer</Link></Button></div></td></tr>) :
                   <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">No old Job Offer records saved yet.</td></tr>}
               </tbody>
             </table>
