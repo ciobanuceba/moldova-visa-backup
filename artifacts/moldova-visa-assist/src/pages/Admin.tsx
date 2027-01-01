@@ -127,6 +127,16 @@ export default function Admin() {
   const [rejectReason, setRejectReason] = useState("");
   const [paymentActionLoading, setPaymentActionLoading] = useState(false);
 
+  // Search missed emails by recipient and resend the payment confirmation without changing application status.
+  const [emailSearch, setEmailSearch] = useState("");
+  const [emailResults, setEmailResults] = useState<Array<{
+    id: number; reference_number: string; first_name: string; last_name: string;
+    email: string; job_title: string; employer_name: string; status: string;
+    payment_status: string; created_at: string;
+  }>>([]);
+  const [emailSearchLoading, setEmailSearchLoading] = useState(false);
+  const [emailResendingId, setEmailResendingId] = useState<number | null>(null);
+
   // statistics
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -308,6 +318,50 @@ export default function Admin() {
     }
   }
 
+  async function searchEmailRecords() {
+    if (!user || !emailSearch.trim()) return;
+    setEmailSearchLoading(true);
+    try {
+      const res = await fetch(`/api/admin/email-search?email=${encodeURIComponent(emailSearch.trim())}`, {
+        headers: authHeaders(user.token),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: "Search failed", description: data.error || "Could not search email records.", variant: "destructive" });
+        setEmailResults([]);
+        return;
+      }
+      setEmailResults(data.results || []);
+      if (!data.results?.length) toast({ title: "No records found", description: "No work-permit records matched this email address." });
+    } catch {
+      toast({ title: "Error", description: "Could not connect to the server.", variant: "destructive" });
+    } finally {
+      setEmailSearchLoading(false);
+    }
+  }
+
+  async function resendPaymentEmail(id: number) {
+    if (!user) return;
+    setEmailResendingId(id);
+    try {
+      const res = await fetch(`/api/admin/email-resend/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(user.token) },
+        body: JSON.stringify({ emailType: "payment-confirmed" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({ title: "Email not sent", description: data.error || "Could not resend email.", variant: "destructive" });
+        return;
+      }
+      toast({ title: "Email sent", description: `Payment confirmation sent to ${data.email}.` });
+    } catch {
+      toast({ title: "Error", description: "Could not connect to the server.", variant: "destructive" });
+    } finally {
+      setEmailResendingId(null);
+    }
+  }
+
   // ── Not logged in guard ───────────────────────────────────────────────────
   if (!isAdmin) {
     return (
@@ -345,6 +399,7 @@ export default function Admin() {
           <TabsTrigger value="applications" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Applications</TabsTrigger>
           <TabsTrigger value="work-permits" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Work Permits</TabsTrigger>
           <TabsTrigger value="payments" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Payments</TabsTrigger>
+          <TabsTrigger value="email-resend" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Email Resend</TabsTrigger>
           <TabsTrigger value="jobs" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Manage Jobs</TabsTrigger>
           <TabsTrigger value="create" className="min-w-0 whitespace-normal px-2 py-2 text-xs leading-tight sm:px-3 sm:text-sm">Post New Job</TabsTrigger>
         </TabsList>
@@ -738,6 +793,49 @@ export default function Admin() {
                 )}
               </TableBody>
             </Table>
+          </div>
+        </TabsContent>
+
+        {/* ── Email Resend Tab ───────────────────────────────────────────── */}
+        <TabsContent value="email-resend">
+          <div className="bg-card border rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-primary">Search & Resend Missed Emails</h2>
+              <p className="text-sm text-muted-foreground mt-1">Search by the applicant's email address, then resend the payment confirmation. This does not change payment or application status.</p>
+            </div>
+            <form className="flex flex-col sm:flex-row gap-2" onSubmit={(e) => { e.preventDefault(); searchEmailRecords(); }}>
+              <Input type="email" value={emailSearch} onChange={(e) => setEmailSearch(e.target.value)} placeholder="Enter recipient email address" required />
+              <Button type="submit" disabled={emailSearchLoading || !emailSearch.trim()}>
+                {emailSearchLoading ? "Searching…" : "Search Emails"}
+              </Button>
+            </form>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Reference</TableHead><TableHead>Applicant</TableHead><TableHead>Email</TableHead>
+                    <TableHead>Payment</TableHead><TableHead>Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {emailResults.length ? emailResults.map((record) => (
+                    <TableRow key={record.id}>
+                      <TableCell className="font-mono text-xs">{record.reference_number}</TableCell>
+                      <TableCell>{record.first_name} {record.last_name}</TableCell>
+                      <TableCell className="text-xs">{record.email}</TableCell>
+                      <TableCell><Badge variant={record.payment_status === "paid" ? "default" : "outline"}>{record.payment_status}</Badge></TableCell>
+                      <TableCell>
+                        <Button size="sm" variant="outline" disabled={record.payment_status !== "paid" || emailResendingId !== null} onClick={() => resendPaymentEmail(record.id)}>
+                          {emailResendingId === record.id ? "Sending…" : "Resend Payment Email"}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  )) : (
+                    <TableRow><TableCell colSpan={5} className="text-center py-8 text-muted-foreground">Search an email address to find matching work-permit records.</TableCell></TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
           </div>
         </TabsContent>
 
