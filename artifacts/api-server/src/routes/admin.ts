@@ -10,6 +10,7 @@ import {
   workPermitApprovedEmail,
   workPermitRejectedEmail,
   workPermitPaymentApprovedEmail,
+  workPermitPaymentConfirmedEmail,
   workPermitPaymentRejectedEmail,
 } from "../lib/email";
 import { generateOfferLetterPdf, generateWorkPermitDecisionPdf } from "../lib/pdf";
@@ -782,6 +783,79 @@ router.patch("/admin/payments/:id/reject", async (req, res): Promise<void> => {
 
   } finally {
     client.release();
+  }
+});
+
+// ── Search and resend missed Work Permit payment emails ────────────────────────
+router.get("/admin/email-search", async (req, res): Promise<void> => {
+  const email = String(req.query.email ?? "").trim().toLowerCase();
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    res.status(400).json({ error: "Enter a valid recipient email address" });
+    return;
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, reference_number, first_name, last_name, email, job_title,
+              employer_name, status, payment_status, created_at
+       FROM work_permits
+       WHERE LOWER(TRIM(email)) = $1
+       ORDER BY created_at DESC`,
+      [email]
+    );
+    res.json({ results: rows });
+  } catch (err) {
+    logger.error({ err, email }, "Admin email search failed");
+    res.status(500).json({ error: "Could not search email records" });
+  }
+});
+
+router.post("/admin/email-resend/:id", async (req, res): Promise<void> => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid work-permit record" });
+    return;
+  }
+
+  const emailType = String(req.body?.emailType ?? "payment-confirmed");
+  if (emailType !== "payment-confirmed") {
+    res.status(400).json({ error: "Unsupported email type" });
+    return;
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, reference_number, first_name, email, payment_status
+       FROM work_permits WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    if (!rows.length) {
+      res.status(404).json({ error: "Work-permit record not found" });
+      return;
+    }
+
+    const permit = rows[0];
+    if (String(permit.payment_status).toLowerCase() !== "paid") {
+      res.status(409).json({ error: "Payment is not marked as paid; email was not sent" });
+      return;
+    }
+    const recipient = String(permit.email ?? "").trim();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient)) {
+      res.status(400).json({ error: "This work-permit record has no valid recipient email address" });
+      return;
+    }
+
+    await sendEmail({
+      to: recipient,
+      subject: `Payment Confirmed & Under Review — ${permit.reference_number}`,
+      html: workPermitPaymentConfirmedEmail(permit.first_name, permit.reference_number),
+    });
+
+    logger.info({ id, to: recipient, reference: permit.reference_number }, "Payment confirmation email resent by admin");
+    res.json({ success: true, email: recipient, referenceNumber: permit.reference_number });
+  } catch (err) {
+    logger.error({ err, id }, "Admin payment confirmation resend failed");
+    res.status(502).json({ error: "Email could not be sent. Check Brevo configuration and Render logs." });
   }
 });
 
