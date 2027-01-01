@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { randomBytes } from "crypto";
 import { pool } from "@workspace/db";
 import { requireAdmin } from "../middleware/requireAdmin";
+import { sendEmail } from "../lib/email";
 
 const router: IRouter = Router();
 router.use("/admin", requireAdmin);
@@ -9,6 +10,65 @@ const selectFields = `id, reference_number, first_name, last_name, email, phone,
 function text(v: unknown, fallback = ""): string { return typeof v === "string" && v.trim() ? v.trim() : fallback; }
 function dataUrl(v: unknown): string | null { return typeof v === "string" && v.startsWith("data:") && v.includes(";base64,") && v.length <= 4_000_000 ? v : null; }
 function newReference(): string { return `MVA-ADM-${new Date().getFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`; }
+// Search work-permit records by recipient email so an admin can resend a missed payment email.
+router.get("/admin/email-search", async (req, res): Promise<void> => {
+  const email = text(req.query.email).toLowerCase();
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    res.status(400).json({ error: "Enter a valid recipient email address" });
+    return;
+  }
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, reference_number, first_name, last_name, email, job_title, employer_name,
+              status, payment_status, created_at
+       FROM work_permits WHERE LOWER(email) = $1 ORDER BY created_at DESC LIMIT 50`,
+      [email]
+    );
+    res.json({ results: rows });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not search email records" });
+  }
+});
+
+router.post("/admin/email-resend/:id", async (req, res): Promise<void> => {
+  const id = Number(req.params.id);
+  const emailType = text(req.body?.emailType);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid record ID" });
+    return;
+  }
+  if (emailType !== "payment-confirmed") {
+    res.status(400).json({ error: "Unsupported email type" });
+    return;
+  }
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, reference_number, first_name, email, payment_status
+       FROM work_permits WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    if (!rows.length) {
+      res.status(404).json({ error: "Work permit record not found" });
+      return;
+    }
+    const permit = rows[0];
+    if (permit.payment_status !== "paid") {
+      res.status(409).json({ error: "Payment is not marked as paid; confirmation email was not sent" });
+      return;
+    }
+    await sendEmail({
+      to: permit.email,
+      subject: `Payment Confirmed & Under Review — ${permit.reference_number}`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden"><div style="background:#16a34a;padding:20px;text-align:center;color:#fff"><h2 style="margin:0">Payment Confirmed &amp; Under Review / Plata a fost confirmată</h2><p>Ref: ${permit.reference_number}</p></div><div style="padding:24px;color:#374151;line-height:1.6"><p>Dear ${permit.first_name},</p><p>We have successfully verified and accepted the payment for your work permit application.</p><p>Your application is now being reviewed. We will contact you when there is an update.</p><p>Best regards,<br>Moldova Visa Assist Team</p></div></div>`,
+    });
+    res.json({ success: true, message: "Payment confirmation email sent", email: permit.email });
+  } catch (err) {
+    console.error(err);
+    res.status(502).json({ error: "Email could not be sent. Check Brevo/Render logs and try again." });
+  }
+});
+
 router.get("/admin/file-search/:referenceNumber", async (req, res): Promise<void> => {
   const referenceNumber = text(req.params.referenceNumber).toUpperCase();
   if (!referenceNumber) { res.status(400).json({ error: "File Number is required" }); return; }
