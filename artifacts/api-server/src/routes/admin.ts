@@ -789,7 +789,7 @@ router.patch("/admin/payments/:id/reject", async (req, res): Promise<void> => {
 // ── Search and resend missed Work Permit payment emails ────────────────────────
 router.get("/admin/email-search", async (req, res): Promise<void> => {
   const email = String(req.query.email ?? "").trim().toLowerCase();
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     res.status(400).json({ error: "Enter a valid recipient email address" });
     return;
   }
@@ -840,7 +840,7 @@ router.post("/admin/email-resend/:id", async (req, res): Promise<void> => {
       return;
     }
     const recipient = String(permit.email ?? "").trim();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(recipient)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
       res.status(400).json({ error: "This work-permit record has no valid recipient email address" });
       return;
     }
